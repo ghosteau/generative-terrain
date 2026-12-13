@@ -225,7 +225,7 @@ python -m pytest tests/
 
 ## Fine-tuning on custom terrain (transfer learning)
 
-This is the headline feature: take the pretrained base and teach it *your* world's terrain as a new **style**, without retraining it. The base convolution weights and the `BASE` style row come out bit-identical (a unit test asserts it), and `base_v1/` itself is never modified. One caveat: the FiLM projections are shared by all styles, so in the default `film` mode the `BASE` style *inside a fine-tuned export* drifts slightly; use `ft_unfreeze="style"` if `BASE` must stay exact. The planned fix (per-style FiLM offsets) is described in [docs/STEVE-1-explained.md](docs/STEVE-1-explained.md#a-flaw-found-while-writing-this-document).
+This is the headline feature: take the pretrained base and teach it *your* world's terrain as a new **style**, without retraining it. The base convolution weights and the `BASE` style row come out bit-identical (a unit test asserts it), and `base_v1/` itself is never modified. One caveat: the FiLM projections are shared by all styles, so in the default `film` mode the `BASE` style *inside a fine-tuned export* drifts slightly; use `ft_unfreeze="style"` if `BASE` must stay exact. The planned fix is a small per-style table of FiLM offsets, so a new style can never move another.
 
 1. On your server, collect chunks of the terrain you want: `/grabchunkarea 5` (aim for 50+ chunks).
 2. Open `ml/notebooks/FineTune.ipynb`, point it at the base checkpoint (`artifacts/base_v1/`), your CSV folder, and a style name.

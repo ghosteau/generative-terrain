@@ -24,3 +24,7 @@ block_dataset/
 
 # --- Archived old-pipeline cruft (kept locally, not in git) ---
 archive/
+
+# --- Personal notes and design docs (kept locally, not in git) ---
+docs/STEVE-1-explained.md
+docs/superpowers/
