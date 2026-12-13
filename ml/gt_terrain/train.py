@@ -488,8 +488,11 @@ def fine_tune(
     This is the product feature: point it at a base checkpoint directory (from
     :func:`save_base_checkpoint`) and a folder of chunk CSVs exported from any
     server, give the style a name, and it returns a model whose new style slot
-    generates that terrain -- the base style is untouched, so one exported
-    model serves both.
+    generates that terrain, so one exported model serves both. The base
+    checkpoint on disk is never modified. Caveat: the FiLM projections are
+    shared by every style, so with ``ft_unfreeze`` = ``"film"`` or
+    ``"decoder"`` the BASE style of the *returned* model drifts slightly; use
+    ``"style"`` when BASE must stay bit-exact.
 
     * Architecture and mappings come from the base manifest, never from the
       caller's config (mismatches are impossible). The passed ``config`` only
