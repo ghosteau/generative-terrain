@@ -9,9 +9,20 @@
     <version>1.0-SNAPSHOT</version>
 
     <properties>
-        <maven.compiler.source>17</maven.compiler.source>
-        <maven.compiler.target>17</maven.compiler.target>
+        <!-- Paper 1.21.5 requires Java 21; compile for exactly that platform. -->
+        <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+        <!-- 1.19.2 is the newest ONNX Runtime that loads on Windows under Oracle JDK 24.0.1:
+             the JDK puts its own msvcp140.dll (14.36) first on the DLL path, and ORT >= 1.20
+             is built against MSVC 14.40+ ("DLL initialization routine failed"). Re-test before
+             bumping, e.g. once the JDK ships a newer runtime. -->
+        <onnxruntime.version>1.19.2</onnxruntime.version>
+        <junit.version>6.0.3</junit.version>
+
+        <!-- Where `mvn install` copies the plugin jar (see the deploy-local profile).
+             Override with -Dplugin.deploy.dir=/path/to/server/plugins -->
+        <plugin.deploy.dir>C:/Users/cathe/Desktop/Plugins/Server/plugins</plugin.deploy.dir>
     </properties>
 
     <repositories>
@@ -31,18 +42,42 @@
         <dependency>
             <groupId>com.microsoft.onnxruntime</groupId>
             <artifactId>onnxruntime</artifactId>
-            <version>1.15.0</version>
+            <version>${onnxruntime.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 
     <build>
         <finalName>GenerativeTerrain</finalName>
         <plugins>
-            <!-- Maven Assembly Plugin -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.14.1</version>
+                <configuration>
+                    <compilerArgs>
+                        <arg>-Xlint:all,-processing,-classfile,-serial</arg>
+                    </compilerArgs>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.4</version>
+            </plugin>
+
+            <!-- Fat jar: the plugin ships ONNX Runtime (Paper provides the rest). -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-assembly-plugin</artifactId>
-                <version>3.4.2</version>
+                <version>3.7.0</version>
                 <executions>
                     <execution>
                         <id>make-assembly</id>
@@ -64,29 +99,46 @@
                     </execution>
                 </executions>
             </plugin>
-
-            <!-- Copy to plugin directory -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-antrun-plugin</artifactId>
-                <version>3.1.0</version>
-                <executions>
-                    <execution>
-                        <id>copy-jar</id>
-                        <phase>install</phase>
-                        <configuration>
-                            <target>
-                                <copy file="${project.build.directory}/GenerativeTerrain-jar-with-dependencies.jar"
-                                      tofile="C:/Users/cathe/Desktop/Plugins/Server/plugins/GenerativeTerrain.jar"
-                                      overwrite="true"/>
-                            </target>
-                        </configuration>
-                        <goals>
-                            <goal>run</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- Copies the built jar into a local test server on `mvn install`.
+             Active automatically when the default server folder exists, so the
+             build never creates stray folders on other machines. Elsewhere:
+             mvn install -Pdeploy-local -Dplugin.deploy.dir=/path/to/server/plugins -->
+        <profile>
+            <id>deploy-local</id>
+            <activation>
+                <file>
+                    <exists>C:/Users/cathe/Desktop/Plugins/Server/plugins</exists>
+                </file>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-antrun-plugin</artifactId>
+                        <version>3.1.0</version>
+                        <executions>
+                            <execution>
+                                <id>copy-jar</id>
+                                <phase>install</phase>
+                                <configuration>
+                                    <target>
+                                        <copy file="${project.build.directory}/GenerativeTerrain-jar-with-dependencies.jar"
+                                              tofile="${plugin.deploy.dir}/GenerativeTerrain.jar"
+                                              overwrite="true"/>
+                                    </target>
+                                </configuration>
+                                <goals>
+                                    <goal>run</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

@@ -6,11 +6,12 @@ collapse them into 27 semantic *groups* (e.g. all six log/leaf pairs, ores with
 their deepslate variants, the stone family). This:
 
 * turns a long-tailed 180-way problem into a tractable 27-way one;
-* lets the Java plugin re-expand a group into a concrete block using local
-  context (deepslate vs stone ores by height, log vs leaf by neighbours).
+* lets the Java plugin re-expand a group into a concrete block from the
+  generated grid (deepslate vs stone ores by height, log vs leaves by whether
+  the wood sits on a grounded trunk; see ``BlockPalette.java``).
 
 The grouping previously lived *twice* -- hard-coded in ``GTModelingV3.ipynb`` and
-again as a Java array in ``modelGenerateTerrain.java``. Here it lives once, is
+again as a Java array in the old ``modelGenerateTerrain.java``. Here it lives once, is
 loaded from ``block_grouping_config.json`` when present (so the historical group
 ordering is preserved), and is exported back out for Java to read.
 """
