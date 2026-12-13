@@ -29,6 +29,21 @@ from gt_terrain.models import BaselineVoxelNet, ConditionalTerrainVAE, VAEDecode
 ONNX_OPSET = 17
 
 
+def _exporter_kwargs() -> dict:
+    """Pin the TorchScript-based ONNX exporter.
+
+    PyTorch 2.9+ defaults ``torch.onnx.export`` to the dynamo exporter, which
+    needs the separate ``onnxscript`` package and produces a different graph.
+    The Java plugin is verified against the TorchScript exporter's output, so
+    ask for it explicitly wherever the ``dynamo`` switch exists.
+    """
+    import inspect
+
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        return {"dynamo": False}
+    return {}
+
+
 def export_decoder_onnx(
     vae: ConditionalTerrainVAE,
     config: Config,
@@ -59,6 +74,7 @@ def export_decoder_onnx(
             "style_id": {0: "batch"}, "logits": {0: "batch"},
         },
         opset_version=ONNX_OPSET,
+        **_exporter_kwargs(),
     )
     return path
 
@@ -110,6 +126,7 @@ def export_baseline_onnx(
         output_names=["logits"],
         dynamic_axes={"z": {0: "batch"}, "biome_id": {0: "batch"}, "logits": {0: "batch"}},
         opset_version=ONNX_OPSET,
+        **_exporter_kwargs(),
     )
     return path
 
