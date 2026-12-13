@@ -1,0 +1,48 @@
+# Dependabot version updates. Dependabot reads this file from the default
+# branch (master) only; updates are proposed against develop.
+version: 2
+updates:
+  # Java plugin (pom.xml)
+  - package-ecosystem: "maven"
+    directory: "/"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "java"]
+    ignore:
+      # The API version must match the Paper server the plugin runs on;
+      # bump it by hand when the server is upgraded.
+      - dependency-name: "io.papermc.paper:paper-api"
+      # ONNX Runtime >= 1.20 fails to load under Oracle JDK 24 on Windows
+      # (the JDK bundles an msvcp140.dll older than 14.40). See pom.xml.
+      - dependency-name: "com.microsoft.onnxruntime:onnxruntime"
+        versions: [">= 1.20"]
+    groups:
+      build-plugins:
+        patterns: ["org.apache.maven.plugins:*"]
+      test:
+        patterns: ["org.junit*"]
+
+  # Python ML pipeline (ml/requirements.txt)
+  - package-ecosystem: "pip"
+    directory: "/ml"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "python"]
+    groups:
+      python:
+        update-types: ["minor", "patch"]
+
+  # CI workflow actions (.github/workflows)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies", "ci"]
+    groups:
+      actions:
+        patterns: ["*"]
