@@ -64,17 +64,29 @@ Both steps are mirrored exactly in the Java plugin (`TerrainPostProcessor.java`)
 ```
 GenerativeTerrain/
 ├── src/main/java/com/ghosteau/generativeterrain/
-│   ├── GenerativeTerrain.java          Main plugin class + command registration
-│   └── commands/
-│       ├── setDataPath.java            /setdatapath — set where CSVs are exported
-│       ├── grabChunkData.java          /grabchunkdata — export current chunk
-│       ├── grabChunkArea.java          /grabchunkarea — export a square area
-│       ├── grabBiome.java              /grabbiome — targeted rare-biome collection
-│       ├── grabBlock.java              /grabblock — targeted rare-block collection
-│       ├── ChunkSearchTask.java        Shared spiral search + async write engine
-│       ├── ChunkDataExtractor.java     Block-reading and CSV-building logic
-│       ├── modelGenerateTerrain.java   /modelgenerateterrain — ONNX inference + placement
-│       └── TerrainPostProcessor.java   Java-side morphological clean + ore scatter
+│   ├── GenerativeTerrain.java          Plugin entry point: config, model, command wiring
+│   ├── commands/                       Thin executors (parse args, delegate)
+│   │   ├── SetDataPathCommand.java     /setdatapath — export prefix (confined to export root)
+│   │   ├── GrabChunkDataCommand.java   /grabchunkdata — export current chunk
+│   │   ├── GrabChunkAreaCommand.java   /grabchunkarea — export a square area
+│   │   ├── GrabBiomeCommand.java       /grabbiome — targeted rare-biome collection
+│   │   ├── GrabBlockCommand.java       /grabblock — targeted rare-block collection
+│   │   └── GenerateTerrainCommand.java /generateterrain — threads, queueing, block placement
+│   ├── export/                         Dataset collection
+│   │   ├── ChunkCsvWriter.java         CSV schema + streaming, crash-safe writer (snapshots)
+│   │   ├── ExportJobs.java             One paced, cancellable export job per player
+│   │   ├── ChunkExportJob.java         Async chunk loading + filter + background writes
+│   │   ├── RingOrder.java              Nearest-first chunk search order
+│   │   └── ExportPaths.java            Path confinement + file naming (security boundary)
+│   ├── model/                          Inference, no world access (runs off-thread)
+│   │   ├── TerrainModel.java           ONNX session + mappings: biome/style in, grid out
+│   │   ├── TerrainPostProcessor.java   Clean + ore scatter, parity-tested against Python
+│   │   └── BlockPalette.java           Group → concrete block (logs/leaves from the grid)
+│   └── util/                           ChunkVolume, Biomes (chunk label rule), Chat, args
+├── src/main/resources/
+│   ├── plugin.yml                      Commands + permissions
+│   └── config.yml                      Export root/prefix, generation tunables
+├── src/test/java/                      JUnit: path traversal, ring order, post-processing
 ├── ml/
 │   ├── gt_terrain/
 │   │   ├── config.py       All paths and hyperparameters (env-overridable)
@@ -128,28 +140,42 @@ If these aren't set, `GT_DATA_DIR` defaults to the PaperMC server export folder 
 
 ### Java (plugin)
 
-Build with Maven from the project root:
+Requires Java 21+ (Paper 1.21.5's minimum). Build with Maven from the project root:
 
 ```
-Lifecycle → install   (in IntelliJ Maven panel, or: mvn package)
+Lifecycle → install   (in IntelliJ Maven panel, or: mvn install)
 ```
 
-Copy the built `GenerativeTerrain.jar` into `<server>/plugins/`.
+`mvn package` compiles, runs the JUnit tests and builds `target/GenerativeTerrain-jar-with-dependencies.jar`. `mvn install` also copies it to the local test server's `plugins/` folder when that folder exists (the `deploy-local` profile; point it elsewhere with `-Dplugin.deploy.dir=...`). Otherwise copy the jar into `<server>/plugins/` yourself.
+
+ONNX Runtime is pinned to **1.19.2** on purpose: newer builds fail to load on Windows under Oracle JDK 24 (`DLL initialization routine failed`, because the JDK ships an older `msvcp140.dll`). See the comment in `pom.xml` before bumping it.
+
+On first start the plugin writes `plugins/GenerativeTerrain/config.yml`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `export.root` | `"."` | Folder every export must stay inside (relative to the server folder). Only editable here, never in game. |
+| `export.prefix` | `block_dataset/chunk` | File prefix inside the root; `/setdatapath` changes and saves it. |
+| `generation.ore-density` | `1.0` | Ore frequency multiplier (0 = none). |
+| `generation.placement-budget-ms` | `8` | Main-thread time per tick spent placing blocks (1–40). |
+| `generation.inference-threads` | `2` | CPU threads for one model run. |
 
 ---
 
 ## Data collection (in-game commands)
 
-All collection commands export one CSV per chunk to `GT_DATA_DIR`. Run these in-game on a Minecraft server with the plugin loaded.
+All collection commands write one CSV per chunk, named `<prefix>[_<TAG>]_<chunkX>_<chunkZ>.csv`, under the export root (point `GT_DATA_DIR` at that folder for training). Run these in-game on a Minecraft server with the plugin loaded. Every export command takes `cancel` as its first argument, each player can run one export at a time, and Tab completes biome and block names.
 
 | Command | What it does |
 |---|---|
-| `/setdatapath <path>` | Set the server-relative directory for CSV exports |
-| `/grabchunkdata` | Export the current chunk immediately |
-| `/grabchunkarea [radius]` | Export every chunk in a square radius (one CSV each, async) |
-| `/grabbiome <biome> [count] [searchRadius]` | Spiral outward and collect chunks of a specific biome |
-| `/grabblock <block> [count] [searchRadius] [minPerChunk]` | Spiral outward and collect chunks containing a block |
-| `/generateterrain [chunkX chunkZ] [style <name\|id>]` | Generate terrain with the loaded ONNX model (base style by default) |
+| `/setdatapath [folder/name]` | Show or set the export prefix, e.g. `block_dataset/cluster1` (a trailing `.csv` is fine). Paths are confined to `export.root`: no absolute paths or `..` |
+| `/grabchunkdata` | Export the chunk you're standing in |
+| `/grabchunkarea [radius]` | Export every chunk in a square radius (default 2, max 8) |
+| `/grabbiome <biome> [count] [searchRadius]` | Search outward and collect chunks of a biome (validated against the server's biome registry, datapack biomes included) |
+| `/grabblock <block> [count] [searchRadius] [minPerChunk]` | Search outward and collect chunks containing a block |
+| `/generateterrain [chunkX chunkZ] [style <name\|id>] [seed <n>]` | Generate terrain with the loaded ONNX model; `seed` reproduces a previous result |
+
+Exports load chunks asynchronously and write files in the background, so collecting a big area doesn't stall the server's tick. Each file is written to a `.part` file and renamed when complete, so a crash never leaves a truncated CSV for training to pick up.
 
 **Biome-targeted collection** is important because the dataset is heavily imbalanced. Common biomes (FOREST, PLAINS, DARK_FOREST) can accumulate thousands of chunks naturally. Rare biomes (TAIGA, SAVANNA, FLOWER_FOREST) may appear only once or twice. Use `/grabbiome` to actively over-sample them:
 
@@ -199,7 +225,7 @@ python -m pytest tests/
 
 ## Fine-tuning on custom terrain (transfer learning)
 
-This is the headline feature: take the pretrained base and teach it *your* world's terrain as a new **style**, without retraining and without touching the base weights (a unit test asserts they come out bit-identical).
+This is the headline feature: take the pretrained base and teach it *your* world's terrain as a new **style**, without retraining it. The base convolution weights and the `BASE` style row come out bit-identical (a unit test asserts it), and `base_v1/` itself is never modified. One caveat: the FiLM projections are shared by all styles, so in the default `film` mode the `BASE` style *inside a fine-tuned export* drifts slightly; use `ft_unfreeze="style"` if `BASE` must stay exact. The planned fix (per-style FiLM offsets) is described in [docs/STEVE-1-explained.md](docs/STEVE-1-explained.md#a-flaw-found-while-writing-this-document).
 
 1. On your server, collect chunks of the terrain you want: `/grabchunkarea 5` (aim for 50+ chunks).
 2. Open `ml/notebooks/FineTune.ipynb`, point it at the base checkpoint (`artifacts/base_v1/`), your CSV folder, and a style name.
@@ -226,16 +252,17 @@ ml/artifacts/biome_id_mapping.json
 ml/artifacts/style_mapping.json
 ```
 
-Restart the server (or reload the plugin), then run `/generateterrain` while standing in a chunk. The plugin will:
+Restart the server (not `/reload`: ONNX Runtime's native library can't be loaded twice in one JVM), then run `/generateterrain` while standing in a chunk. The plugin will:
 
-1. Sample `z ~ N(0, I)` with the shape read from the ONNX graph
-2. Look up the chunk's biome ID from `biome_id_mapping.json` (unknown biomes → the UNKNOWN row)
+1. Load the chunk asynchronously and pin it with a chunk ticket so it can't unload mid-write
+2. Read the chunk's biome label with the same rule the exporter uses (surface of the centre column) and look up its id in `biome_id_mapping.json` (unknown biomes → the UNKNOWN row)
 3. Resolve the requested style from `style_mapping.json` (default: base)
-4. Run the decoder in a single ONNX inference call → `[27, 16, 384, 16]` logits
-5. Argmax over the 27 block groups per voxel
-6. Apply `TerrainPostProcessor` (cleanup + ore scatter)
-7. Expand each block group to a specific Minecraft block using `block_group_mapping.json` and context rules (e.g. logs vs leaves by neighbours)
-8. Place all blocks into the world
+4. On a dedicated inference thread (requests queue rather than compete for CPU): sample `z ~ N(0, I)` from the run's seed, run the decoder once → `[27, 16, 384, 16]` logits, argmax per voxel straight from ONNX Runtime's buffer
+5. Apply `TerrainPostProcessor` (cleanup + ore scatter, identical to Python's output on the same grid)
+6. Expand groups to concrete blocks from the generated grid itself: deepslate ores below Y=0, logs where wood stands on a grounded trunk and leaves elsewhere (placed persistent so they don't decay), grass on dirt, seagrass under water
+7. Place blocks bottom-up within a per-tick time budget, then report the seed
+
+The model refuses to load (and says why in the log) if a mapping file is missing, instead of decoding everything to air. STEVE-1 takes roughly 0.5 s per chunk on 2 CPU threads.
 
 ---
 

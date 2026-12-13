@@ -1,0 +1,24 @@
+# GenerativeTerrain configuration.
+# Changes take effect after a server restart.
+
+export:
+  # Folder that chunk CSV exports must stay inside. Relative paths resolve
+  # against the server folder ("." = the server folder itself, which is where
+  # relative /setdatapath paths always went). Only someone with access to this
+  # file can change it; in-game /setdatapath can only choose a sub-path.
+  root: "."
+
+  # File-name prefix inside the root. /setdatapath updates this value.
+  # Example: "block_dataset/cluster1" -> block_dataset/cluster1_<chunkX>_<chunkZ>.csv
+  prefix: "block_dataset/chunk"
+
+generation:
+  # Multiplier on procedural ore frequency (0 = no ores, 1 = vanilla-like).
+  ore-density: 1.0
+
+  # Main-thread time per tick spent placing generated blocks (1-40 ms).
+  # Lower keeps TPS steadier; higher finishes each chunk sooner.
+  placement-budget-ms: 8
+
+  # CPU threads ONNX Runtime may use for one generation (capped at core count).
+  inference-threads: 2
